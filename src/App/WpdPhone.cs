@@ -19,6 +19,13 @@ public sealed class WpdPhoneFinder : IPhoneFinder
 
     public IPhone Connect(PhoneInfo phone)
     {
+        // 읽기 전용으로 먼저 연다. 거부하는 기기는 기본 방식으로 연다(이 프로그램은 어느 쪽이든 읽기만 한다).
+        try { return Open(phone, MediaDeviceAccess.GenericRead); }
+        catch (PhoneNotReadyException) { return Open(phone, MediaDeviceAccess.Default); }
+    }
+
+    private WpdPhone Open(PhoneInfo phone, MediaDeviceAccess access)
+    {
         MediaDevice? match = null;
         foreach (var d in MediaDeviceManager.Instance.GetDevices() ?? [])
         {
@@ -28,19 +35,48 @@ public sealed class WpdPhoneFinder : IPhoneFinder
         if (match is null) throw new PhoneDisconnectedException();
         try
         {
-            match.Connect(MediaDeviceAccess.GenericRead);
+            match.Connect(access);
             return new WpdPhone(match, NameOf(match), () => Find().Any(p => p.DeviceId == phone.DeviceId));
         }
         catch (Exception e)
         {
             match.Dispose();
-            throw Find().Any(p => p.DeviceId == phone.DeviceId) ? new PhoneNotReadyException() : new PhoneDisconnectedException(e);
+            throw Find().Any(p => p.DeviceId == phone.DeviceId) ? new PhoneNotReadyException(e) : new PhoneDisconnectedException(e);
         }
+    }
+
+    public string MissingHint() => UsbDevices.AppleMobile().Count > 0
+        ? "윈도우가 아이폰을 찾았지만 사진 연결이 아직 준비되지 않았습니다.\n아이폰의 잠금을 풀고, '신뢰' 또는 '허용'을 묻는 창이 나오면 눌러 주세요. 그래도 안 되면 케이블을 뺐다가 다시 꽂아 주세요."
+        : "케이블로 연결하고 아이폰의 잠금을 풀어 주세요. 자동으로 불러옵니다.\n이미 꽂았다면 충전만 되는 케이블일 수 있습니다. 다른 케이블이나 컴퓨터의 다른 USB 단자로 바꿔 보세요.";
+
+    public string Diagnose()
+    {
+        var lines = new List<string> { $"버전 {typeof(WpdPhoneFinder).Assembly.GetName().Version}, {Environment.OSVersion}" };
+        try
+        {
+            var usb = UsbDevices.AppleMobile();
+            lines.Add($"USB로 보이는 아이폰·아이패드: {usb.Count}개 {string.Join(", ", usb)}");
+        }
+        catch (Exception e) { lines.Add("USB 확인 실패: " + e.Message); }
+        try
+        {
+            var count = 0;
+            foreach (var d in MediaDeviceManager.Instance.GetDevices() ?? [])
+                using (d)
+                {
+                    count++;
+                    lines.Add($"휴대용 기기 {count}: 이름 '{d.FriendlyName}', 설명 '{d.Description}', 제조사 '{d.Manufacturer}', {UsbDevices.Model(d.DeviceId)}, 아이폰으로 판단: {(IsApple(d) ? "예" : "아니요")}");
+                }
+            if (count == 0) lines.Add("휴대용 기기: 없음");
+        }
+        catch (Exception e) { lines.Add("휴대용 기기 확인 실패: " + e.GetBaseException().Message); }
+        return string.Join("\n", lines);
     }
 
     private static bool IsApple(MediaDevice d) =>
         d.DeviceId.Contains("vid_05ac", StringComparison.OrdinalIgnoreCase) ||
-        (d.Manufacturer ?? "").Contains("Apple", StringComparison.OrdinalIgnoreCase);
+        new[] { d.Manufacturer, d.Description, d.FriendlyName }.Any(t =>
+            t is not null && (t.Contains("Apple", StringComparison.OrdinalIgnoreCase) || t.Contains("iPhone", StringComparison.OrdinalIgnoreCase)));
 
     private static string NameOf(MediaDevice d) =>
         !string.IsNullOrWhiteSpace(d.FriendlyName) ? d.FriendlyName : !string.IsNullOrWhiteSpace(d.Description) ? d.Description : "iPhone";
@@ -77,7 +113,7 @@ public sealed class WpdPhone(MediaDevice device, string name, Func<bool> stillTh
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            throw stillThere() ? new PhoneNotReadyException() : new PhoneDisconnectedException(e);
+            throw stillThere() ? new PhoneNotReadyException(e) : new PhoneDisconnectedException(e);
         }
         // 라이브러리는 목록을 읽다가 난 오류를 숨긴다. 도중에 뽑혔다면 이 목록은 믿을 수 없다.
         if (!stillThere()) throw new PhoneDisconnectedException();

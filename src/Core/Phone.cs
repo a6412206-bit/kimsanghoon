@@ -21,8 +21,12 @@ public interface IPhoneFinder
 {
     IReadOnlyList<PhoneInfo> Find();
     IPhone Connect(PhoneInfo phone);
+    /// <summary>아이폰이 보이지 않을 때 사용자가 할 일.</summary>
+    string MissingHint();
+    /// <summary>문제를 알릴 때 쓸 정보. 일련번호는 넣지 않는다.</summary>
+    string Diagnose();
 }
 
-public sealed class PhoneNotReadyException() : Exception("아이폰이 잠겨 있거나 이 컴퓨터를 아직 신뢰하지 않았습니다.");
+public sealed class PhoneNotReadyException(Exception? inner = null) : Exception("아이폰이 잠겨 있거나 이 컴퓨터를 아직 신뢰하지 않았습니다.", inner);
 public sealed class PhoneDisconnectedException(Exception? inner = null) : Exception("아이폰 연결이 끊겼습니다.", inner);
 public sealed class PhoneReadException(string message, Exception? inner = null) : Exception(message, inner);

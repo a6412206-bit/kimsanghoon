@@ -64,7 +64,7 @@ public sealed class MainViewModel : Notifier
             {
                 try { await CheckPhonesAsync(ct); }
                 catch (OperationCanceledException) { return; }
-                catch (Exception e) { Message("아이폰을 확인하지 못했습니다", "케이블을 뺐다가 다시 꽂아 주세요. 계속되면 이 화면을 사진으로 찍어 알려주세요.\n\n" + e.GetBaseException().Message); }
+                catch (Exception e) { _lastError = e.ToString(); Message("아이폰을 확인하지 못했습니다", "케이블을 뺐다가 다시 꽂아 주세요. 계속되면 아래 '연결 진단'을 눌러 주세요.\n\n" + e.GetBaseException().Message); }
             }
             try { await Task.Delay(2000, ct); } catch (OperationCanceledException) { return; }
         }
@@ -85,7 +85,7 @@ public sealed class MainViewModel : Notifier
         if (_connected is not null && _connected != SelectedPhone) await DisconnectAsync();
         if (SelectedPhone is null)
         {
-            Message("아이폰을 케이블로 연결해 주세요", "연결하면 자동으로 사진과 영상을 불러옵니다.");
+            Message("아이폰을 케이블로 연결해 주세요", await Task.Run(_finder.MissingHint, ct));
             PhoneText = "연결된 아이폰 없음";
             return;
         }
@@ -117,8 +117,10 @@ public sealed class MainViewModel : Notifier
         catch (Exception e)
         {
             phone?.Dispose();
+            if (e.InnerException is not null) _lastError = e.InnerException.ToString();
             if (e is PhoneNotReadyException)
-                Message("아이폰의 잠금을 풀고 '신뢰'를 눌러 주세요", "아이폰 화면에 '이 컴퓨터를 신뢰하겠습니까?'가 나오면 '신뢰'를 누르고 암호를 입력하세요. 자동으로 다시 확인합니다.");
+                Message("아이폰의 잠금을 풀고 '신뢰'를 눌러 주세요", "아이폰 화면에 '이 컴퓨터를 신뢰하겠습니까?'가 나오면 '신뢰'를 누르고 암호를 입력하세요. 자동으로 다시 확인합니다." +
+                    (e.InnerException is { } cause ? "\n\n이미 하셨는데도 그대로라면 아래 '연결 진단'을 눌러 주세요." : ""));
             else if (e is not PhoneDisconnectedException) throw;
             return;
         }
@@ -158,6 +160,10 @@ public sealed class MainViewModel : Notifier
         RebuildMonths();
         ApplyFilter();
     }
+
+    private string _lastError = "";
+    public async Task<string> DiagnoseAsync() =>
+        await Task.Run(_finder.Diagnose) + $"\n화면: {PhoneText} / {MessageTitle}" + (_lastError.Length > 0 ? "\n\n마지막 오류:\n" + _lastError : "");
 
     private void Message(string title, string hint) => (MessageTitle, MessageHint) = (title, hint);
 

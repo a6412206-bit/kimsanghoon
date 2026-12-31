@@ -7,8 +7,9 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <RootNamespace>IPhoneManager.App</RootNamespace>
     <AssemblyName>IPhoneManager</AssemblyName>
-    <Version>0.1.0</Version>
+    <Version>0.1.1</Version>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <SelfContained>true</SelfContained>
@@ -19,7 +20,7 @@
     <DebugType>embedded</DebugType>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="MediaDevices" Version="2.0.0" />
+    <ProjectReference Include="../../third_party/MediaDevices/MediaDevices.csproj" />
     <ProjectReference Include="../Core/Core.csproj" />
   </ItemGroup>
 </Project>

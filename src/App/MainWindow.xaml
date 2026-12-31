@@ -150,6 +150,7 @@
       <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="520" Margin="24" Visibility="{Binding ShowMessage, Converter={StaticResource Show}}">
         <TextBlock Text="{Binding MessageTitle}" FontSize="22" FontWeight="Bold" TextAlignment="Center" TextWrapping="Wrap"/>
         <TextBlock Text="{Binding MessageHint}" Margin="0,12,0,0" Foreground="{StaticResource Quiet}" TextAlignment="Center" TextWrapping="Wrap" LineHeight="24"/>
+        <Button Content="연결 진단" Click="Diagnose" HorizontalAlignment="Center" Margin="0,20,0,0"/>
       </StackPanel>
     </Grid>
   </DockPanel>

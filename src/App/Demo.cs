@@ -14,6 +14,9 @@ public sealed class DemoFinder(bool unplug) : IPhoneFinder
 
     public IReadOnlyList<PhoneInfo> Find() => DateTime.Now < _backAt ? [] : [new("demo", "시험용 iPhone")];
 
+    public string MissingHint() => "연결하면 자동으로 사진과 영상을 불러옵니다.";
+    public string Diagnose() => "시험용 실행입니다.";
+
     public IPhone Connect(PhoneInfo phone)
     {
         _connects++;

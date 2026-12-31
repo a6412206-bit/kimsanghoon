@@ -41,14 +41,17 @@ public partial class MainWindow : Window
     private void CancelImport(object sender, RoutedEventArgs e) => _vm.CancelImport();
     private void CloseNotice(object sender, RoutedEventArgs e) => _vm.Notice("");
 
-    private void ShowDetails(object sender, RoutedEventArgs e) =>
+    private async void Diagnose(object sender, RoutedEventArgs e) => ShowText("연결 진단", await _vm.DiagnoseAsync());
+    private void ShowDetails(object sender, RoutedEventArgs e) => ShowText("자세히", _vm.NoticeDetails);
+
+    private void ShowText(string title, string text) =>
         new Window
         {
-            Title = "자세히", Owner = this, Width = 640, Height = 420, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Title = title, Owner = this, Width = 640, Height = 420, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             FontFamily = FontFamily, FontSize = FontSize,
             Content = new System.Windows.Controls.TextBox
             {
-                Text = _vm.NoticeDetails, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, BorderThickness = new(0), Padding = new(16),
+                Text = text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, BorderThickness = new(0), Padding = new(16),
                 VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto,
             },
         }.ShowDialog();
