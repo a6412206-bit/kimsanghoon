@@ -43,6 +43,34 @@ public sealed class SimulatedPhone(string id = "sim", string name = "시험용 i
     public byte[]? ReadThumbnail(MediaFile file) => Thumbnail?.Invoke(file);
     public void Dispose() { }
 
+    /// <summary>사진을 지우면 이름이 같은 영상도 함께 사라진다(아이폰의 라이브 포토).</summary>
+    public bool DeletesPairs { get; set; }
+    public HashSet<string> Undeletable { get; } = [];
+    /// <summary>성공이라고 답하지만 실제로는 남는 파일.</summary>
+    public HashSet<string> PretendsToDelete { get; } = [];
+    public int? DisconnectAfterDeletes { get; set; }
+    public Action<MediaFile>? Deleting { get; set; }
+    public bool Contains(string name) => _files.Values.Any(v => v.File.Name == name);
+
+    public void Delete(MediaFile file)
+    {
+        if (DisconnectAfterDeletes is { } n)
+        {
+            if (n <= 0) throw new PhoneDisconnectedException();
+            DisconnectAfterDeletes = n - 1;
+        }
+        Deleting?.Invoke(file);
+        if (ReadDelay > TimeSpan.Zero) Thread.Sleep(ReadDelay);
+        if (Undeletable.Contains(file.Name) || !_files.ContainsKey(file.Path)) throw new PhoneDeleteException("아이폰이 거부했습니다.");
+        if (PretendsToDelete.Contains(file.Name)) return;
+        _files.Remove(file.Path);
+        if (DeletesPairs)
+            foreach (var f in _files.Values.Select(v => v.File).Where(f => f.Folder == file.Folder && f.Stem == file.Stem).ToList()) _files.Remove(f.Path);
+    }
+
+    public IReadOnlySet<string> StillPresent(IReadOnlyList<MediaFile> files) =>
+        DisconnectAfterDeletes <= 0 ? throw new PhoneDisconnectedException() : files.Select(f => f.Path).Where(_files.ContainsKey).ToHashSet();
+
     private sealed class CableStream(SimulatedPhone phone, byte[] data) : MemoryStream(data)
     {
         public override int Read(byte[] buffer, int offset, int count)

@@ -19,9 +19,9 @@ public sealed class WpdPhoneFinder : IPhoneFinder
 
     public IPhone Connect(PhoneInfo phone)
     {
-        // 읽기 전용으로 먼저 연다. 거부하는 기기는 기본 방식으로 연다(이 프로그램은 어느 쪽이든 읽기만 한다).
-        try { return Open(phone, MediaDeviceAccess.GenericRead); }
-        catch (PhoneNotReadyException) { return Open(phone, MediaDeviceAccess.Default); }
+        // 삭제하려면 쓰기 권한이 필요하다. 거부하는 기기는 읽기 전용으로 열어 가져오기라도 되게 한다.
+        try { return Open(phone, MediaDeviceAccess.Default); }
+        catch (PhoneNotReadyException) { return Open(phone, MediaDeviceAccess.GenericRead); }
     }
 
     private WpdPhone Open(PhoneInfo phone, MediaDeviceAccess access)
@@ -84,7 +84,8 @@ public sealed class WpdPhoneFinder : IPhoneFinder
 
 public sealed class WpdPhone(MediaDevice device, string name, Func<bool> stillThere) : IPhone
 {
-    private Dictionary<string, MediaFileInfo> _infos = [];
+    private Dictionary<string, (MediaFileInfo File, MediaDirectoryInfo Folder)> _infos = [];
+    private Dictionary<string, MediaDirectoryInfo> _parents = [];
 
     public string Id { get; } = string.IsNullOrWhiteSpace(device.SerialNumber) ? device.DeviceId : device.SerialNumber;
     public string Name => name;
@@ -92,8 +93,8 @@ public sealed class WpdPhone(MediaDevice device, string name, Func<bool> stillTh
     public IReadOnlyList<MediaFile> ListFiles(IProgress<int>? found, CancellationToken ct)
     {
         var files = new List<MediaFile>();
-        var infos = new Dictionary<string, MediaFileInfo>(StringComparer.OrdinalIgnoreCase);
-        var folders = 0;
+        var infos = new Dictionary<string, (MediaFileInfo, MediaDirectoryInfo)>(StringComparer.OrdinalIgnoreCase);
+        var parents = new Dictionary<string, MediaDirectoryInfo>();
         try
         {
             var queue = new Queue<MediaDirectoryInfo>(device.GetRootDirectory().EnumerateDirectories());
@@ -102,8 +103,8 @@ public sealed class WpdPhone(MediaDevice device, string name, Func<bool> stillTh
                 foreach (var entry in dir.EnumerateFileSystemInfos())
                 {
                     ct.ThrowIfCancellationRequested();
-                    if (entry is MediaDirectoryInfo sub) { folders++; queue.Enqueue(sub); }
-                    else if (entry is MediaFileInfo f && infos.TryAdd(f.FullName, f))
+                    if (entry is MediaDirectoryInfo sub) { parents[sub.Id] = dir; queue.Enqueue(sub); }
+                    else if (entry is MediaFileInfo f && infos.TryAdd(f.FullName, (f, dir)))
                     {
                         files.Add(new(f.FullName, (long)f.Length, f.DateAuthored ?? f.CreationTime ?? f.LastWriteTime));
                         if (files.Count % 50 == 0) found?.Report(files.Count);
@@ -117,8 +118,9 @@ public sealed class WpdPhone(MediaDevice device, string name, Func<bool> stillTh
         }
         // 라이브러리는 목록을 읽다가 난 오류를 숨긴다. 도중에 뽑혔다면 이 목록은 믿을 수 없다.
         if (!stillThere()) throw new PhoneDisconnectedException();
-        if (files.Count == 0 && folders == 0) throw new PhoneNotReadyException();
+        if (files.Count == 0 && parents.Count == 0) throw new PhoneNotReadyException();
         _infos = infos;
+        _parents = parents;
         return files;
     }
 
@@ -138,8 +140,50 @@ public sealed class WpdPhone(MediaDevice device, string name, Func<bool> stillTh
         catch (Exception) { return null; /* 미리보기가 없어도 가져오기에는 문제가 없다. */ }
     }
 
+    public void Delete(MediaFile file)
+    {
+        try
+        {
+            if (!Info(file).DeleteIfSame(file.Name, (ulong)file.Size))
+                throw new PhoneDeleteException("목록을 읽은 뒤 아이폰의 사진이 바뀌어 지우지 않았습니다. 케이블을 다시 꽂아 목록을 새로 읽어 주세요.");
+        }
+        catch (Exception e) when (e is not PhoneDeleteException)
+        {
+            throw stillThere() ? new PhoneDeleteException("아이폰이 삭제를 받아들이지 않았습니다. " + e.GetBaseException().Message, e) : new PhoneDisconnectedException(e);
+        }
+    }
+
+    public IReadOnlySet<string> StillPresent(IReadOnlyList<MediaFile> files)
+    {
+        var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (var g in files.Where(f => _infos.ContainsKey(f.Path)).GroupBy(f => f.Folder, StringComparer.OrdinalIgnoreCase))
+            {
+                var ids = ChildIds(_infos[g.First().Path].Folder);
+                present.UnionWith(g.Where(f => ids.Contains(_infos[f.Path].File.Id)).Select(f => f.Path));
+            }
+        }
+        catch (Exception e)
+        {
+            throw stillThere() ? new PhoneReadException("아이폰을 다시 읽지 못했습니다.", e) : new PhoneDisconnectedException(e);
+        }
+        return stillThere() ? present : throw new PhoneDisconnectedException();
+    }
+
+    private HashSet<string> ChildIds(MediaDirectoryInfo folder)
+    {
+        try { return [.. folder.GetChildIdsStrict()]; }
+        catch (Exception)
+        {
+            // 마지막 사진이 지워지면 아이폰이 폴더까지 없앨 수 있다. 상위 폴더에서 정말 없어졌는지 확인한다.
+            if (_parents.TryGetValue(folder.Id, out var parent) && !parent.GetChildIdsStrict().Contains(folder.Id)) return [];
+            throw;
+        }
+    }
+
     private MediaFileInfo Info(MediaFile f) =>
-        _infos.TryGetValue(f.Path, out var i) ? i : throw new PhoneReadException("아이폰에서 파일을 찾을 수 없습니다.");
+        _infos.TryGetValue(f.Path, out var i) ? i.File : throw new PhoneReadException("아이폰에서 파일을 찾을 수 없습니다.");
 
     private T Guard<T>(Func<T> read)
     {

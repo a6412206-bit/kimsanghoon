@@ -540,6 +540,35 @@ internal class Item
         return child;
     }
 
+    // [수정] 지우기 직전에 다시 읽어, 기대한 파일일 때만 지운다.
+    public bool DeleteIfSame(string expectedName, ulong expectedSize)
+    {
+        ThreadSafeWorkerException.ThrowIfNotInside();
+        Refresh();
+        if (this.Type != ItemType.File || this.Name != expectedName || this.Size != expectedSize) return false;
+        Delete();
+        return true;
+    }
+
+    // [수정] 도중에 난 오류를 숨기지 않고, 폴더 안의 ID만 읽는다.
+    public List<string> GetChildIdsStrict()
+    {
+        ThreadSafeWorkerException.ThrowIfNotInside();
+        int err = this.mediaDevice!.deviceContent!.EnumObjects(0, this.Id, null, out IEnumPortableDeviceObjectIDs enumerator);
+        MediaDeviceException.ThrowIfComError(err, nameof(IPortableDeviceContent), nameof(IPortableDeviceContent.EnumObjects));
+        if (enumerator == null) throw new IOException("Object enumeration failed.");
+        var ids = new List<string>();
+        while (true)
+        {
+            uint fetched = 0;
+            var buffer = new string[numObjectsToRequest];
+            err = enumerator.Next(numObjectsToRequest, buffer, ref fetched);
+            MediaDeviceException.ThrowIfComError(err, nameof(IEnumPortableDeviceObjectIDs), nameof(IEnumPortableDeviceObjectIDs.Next));
+            if (fetched == 0) return ids;
+            ids.AddRange(buffer.Take((int)fetched));
+        }
+    }
+
     public void Delete(bool recursive = false)
     {
         ThreadSafeWorkerException.ThrowIfNotInside();

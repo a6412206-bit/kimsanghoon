@@ -38,7 +38,16 @@ public partial class MainWindow : Window
     private void SelectAll(object sender, RoutedEventArgs e) => _vm.SelectAll();
     private void SelectNone(object sender, RoutedEventArgs e) => _vm.SelectNone();
     private async void Import(object sender, RoutedEventArgs e) => await _vm.ImportAsync();
-    private void CancelImport(object sender, RoutedEventArgs e) => _vm.CancelImport();
+    private async void Delete(object sender, RoutedEventArgs e)
+    {
+        var (saved, unsaved) = await _vm.CheckSelectedAsync();
+        if (saved.Count + unsaved.Count == 0) return;
+        var dialog = new DeleteDialog(saved.Count, unsaved.Count) { Owner = this };
+        if (dialog.ShowDialog() != true) return;
+        if (dialog.IncludeUnsaved) await _vm.DeleteAsync([.. saved, .. unsaved], unsaved);
+        else await _vm.DeleteAsync(saved, []);
+    }
+    private void CancelWork(object sender, RoutedEventArgs e) => _vm.CancelWork();
     private void CloseNotice(object sender, RoutedEventArgs e) => _vm.Notice("");
 
     private async void Diagnose(object sender, RoutedEventArgs e) => ShowText("연결 진단", await _vm.DiagnoseAsync());
@@ -75,12 +84,12 @@ public partial class MainWindow : Window
     protected override async void OnClosing(CancelEventArgs e)
     {
         base.OnClosing(e);
-        if (_vm.IsImporting)
+        if (_vm.IsBusy)
         {
             e.Cancel = true;
-            if (MessageBox.Show(this, "아직 가져오는 중입니다. 멈추고 닫을까요?\n이미 저장된 파일은 그대로 남습니다.", Title, MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
-            _vm.CancelImport();
-            while (_vm.IsImporting) await Task.Delay(100);
+            if (MessageBox.Show(this, "아직 작업 중입니다. 멈추고 닫을까요?\n여기까지 저장하거나 삭제한 내용은 그대로 남습니다.", Title, MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+            _vm.CancelWork();
+            while (_vm.IsBusy) await Task.Delay(100);
             Close();
             return;
         }

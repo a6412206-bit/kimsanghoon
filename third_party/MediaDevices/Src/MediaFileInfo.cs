@@ -107,4 +107,11 @@ public partial class MediaFileInfo : MediaFileSystemInfo
         NotConnectedException.ThrowIfNotConnected(this.mediaDevice);
         return mainWorker.Invoke(() => ProtocolHandler.OpenText(item));
     }
+
+    /// <summary>[수정] 이름과 크기가 기대와 같을 때만 지운다. 다르면 지우지 않고 false를 돌려준다.</summary>
+    public bool DeleteIfSame(string expectedName, ulong expectedSize)
+    {
+        NotConnectedException.ThrowIfNotConnected(this.mediaDevice);
+        return mainWorker.Invoke(() => item.DeleteIfSame(expectedName, expectedSize));
+    }
 }

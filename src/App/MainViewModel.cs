@@ -27,7 +27,7 @@ public sealed class MainViewModel : Notifier
     private List<Tile> _visible = [];
     private Tile? _lastClicked;
     private (string PhoneId, HashSet<string> Paths)? _unfinished;
-    private CancellationTokenSource? _import;
+    private CancellationTokenSource? _work;
     private bool _bulkSelecting;
 
     public MainViewModel(IPhoneFinder finder, string dataFolder, string? rootOverride)
@@ -60,7 +60,7 @@ public sealed class MainViewModel : Notifier
     {
         while (!ct.IsCancellationRequested)
         {
-            if (!IsImporting)
+            if (!IsBusy)
             {
                 try { await CheckPhonesAsync(ct); }
                 catch (OperationCanceledException) { return; }
@@ -73,7 +73,7 @@ public sealed class MainViewModel : Notifier
     private async Task CheckPhonesAsync(CancellationToken ct)
     {
         var found = await Task.Run(_finder.Find, ct);
-        if (IsImporting) return;
+        if (IsBusy) return;
         if (!found.SequenceEqual(Phones))
         {
             var keep = SelectedPhone;
@@ -217,13 +217,13 @@ public sealed class MainViewModel : Notifier
     public string ImportText => SelectedCount == 0 ? "가져오기" : $"선택한 {SelectedCount:N0}개 가져오기";
     public string SelectedText => SelectedCount == 0 ? "가져올 항목을 선택해 주세요" : $"{SelectedCount:N0}개 선택 · {Text.Size(_all.Where(t => t.IsSelected).Sum(t => t.Item.Size))}";
     public string NewText => !HasItems ? "" : $"전체 {_all.Count:N0}개 · 새 항목 {_all.Count(t => !t.IsSaved):N0}개";
-    public bool CanImport => SelectedCount > 0 && !IsImporting;
+    public bool CanWork => SelectedCount > 0 && !IsBusy;
 
     private void OnSelectionChanged() { if (!_bulkSelecting) RaiseCounts(); }
 
     private void RaiseCounts()
     {
-        foreach (var n in (string[])[nameof(SelectedCount), nameof(ImportText), nameof(SelectedText), nameof(NewText), nameof(CanImport)]) Raise(n);
+        foreach (var n in (string[])[nameof(SelectedCount), nameof(ImportText), nameof(SelectedText), nameof(NewText), nameof(CanWork)]) Raise(n);
     }
 
     private void Select(IEnumerable<Tile> tiles, bool on)
@@ -259,7 +259,7 @@ public sealed class MainViewModel : Notifier
         _thumbnailLoopRunning = true;
         try
         {
-            while (_thumbnailWaiting.Count > 0 && !IsImporting)
+            while (_thumbnailWaiting.Count > 0 && !IsBusy)
             {
                 // 방금 화면에 나온 것부터 읽는다.
                 var next = _thumbnailWaiting[^1];
@@ -312,8 +312,8 @@ public sealed class MainViewModel : Notifier
         set { _settings.AlsoJpeg = value; _settings.Save(_settingsPath); Raise(); }
     }
 
-    public bool IsImporting => _import is not null;
-    public bool IsIdle => !IsImporting;
+    public bool IsBusy => _work is not null;
+    public bool IsIdle => !IsBusy;
 
     private double _percent;
     public double Percent { get => _percent; private set => Set(ref _percent, value); }
@@ -327,15 +327,15 @@ public sealed class MainViewModel : Notifier
     public bool HasDetails => NoticeDetails.Length > 0;
     public void Notice(string text, string details = "") => (NoticeText, NoticeDetails) = (text, details);
 
-    public void CancelImport() => _import?.Cancel();
+    public void CancelWork() => _work?.Cancel();
 
     public async Task ImportAsync()
     {
-        if (!CanImport || _phone is not { } phone) return;
+        if (!CanWork || _phone is not { } phone) return;
         var tiles = _all.Where(t => t.IsSelected).ToList();
-        _import = new();
-        var ct = _import.Token;
-        RaiseImporting();
+        _work = new();
+        var ct = _work.Token;
+        RaiseBusy();
         Notice("");
         (Percent, ProgressText) = (0, "준비하는 중입니다…");
         var clock = Stopwatch.StartNew();
@@ -363,9 +363,9 @@ public sealed class MainViewModel : Notifier
 
         await Task.Run(() => { foreach (var t in tiles) UpdateSaved(t, phone.Id); });
         Select(tiles.Where(t => t.IsSaved), false);
-        _import.Dispose();
-        _import = null;
-        RaiseImporting();
+        _work.Dispose();
+        _work = null;
+        RaiseBusy();
         if (result is null) Notice("가져오는 중 문제가 생겼습니다.", error ?? "");
         else ShowResult(result, tiles.Count(t => t.IsSaved));
         if (result?.End == ImportEnd.Disconnected)
@@ -374,6 +374,83 @@ public sealed class MainViewModel : Notifier
             // 다음 확인 때 처음부터 다시 연결한다.
             await DisconnectAsync();
         }
+        ResumeThumbnails();
+    }
+
+    // ── 삭제 ──────────────────────────────────────────────
+    /// <summary>선택한 항목을 PC의 저장 상태로 나눈다. 화면 표시를 믿지 않고 파일을 다시 확인한다.</summary>
+    public async Task<(List<MediaItem> Saved, List<MediaItem> Unsaved)> CheckSelectedAsync()
+    {
+        if (_phone is not { } phone) return ([], []);
+        var tiles = _all.Where(t => t.IsSelected).ToList();
+        await Task.Run(() => { foreach (var t in tiles) UpdateSaved(t, phone.Id); });
+        RaiseCounts();
+        return ([.. tiles.Where(t => t.IsSaved).Select(t => t.Item)], [.. tiles.Where(t => !t.IsSaved).Select(t => t.Item)]);
+    }
+
+    public async Task DeleteAsync(List<MediaItem> items, List<MediaItem> unsavedAllowed)
+    {
+        if (IsBusy || items.Count == 0 || _phone is not { } phone) return;
+        _work = new();
+        var ct = _work.Token;
+        RaiseBusy();
+        Notice("");
+        (Percent, ProgressText) = (0, "삭제를 준비하는 중입니다…");
+        var progress = new Progress<DeleteProgress>(p =>
+        {
+            Percent = 100.0 * p.Done / p.Total;
+            ProgressText = $"아이폰에서 삭제하는 중 · {p.Done + 1:N0} / {p.Total:N0}   {p.CurrentName}";
+        });
+        DeleteResult? result = null;
+        string? error = null;
+        await _phoneGate.WaitAsync();
+        try { result = await Task.Run(() => new Deleter(_ledger).Delete(phone, items, unsavedAllowed.ToHashSet(), progress, ct)); }
+        catch (Exception e) { error = e.Message; }
+        finally { _phoneGate.Release(); }
+
+        if (result is not null)
+        {
+            var gone = result.Deleted.ToHashSet();
+            Select(_all.Where(t => gone.Contains(t.Item)), false);
+            _all = [.. _all.Where(t => !gone.Contains(t.Item))];
+            if (_all.Count == 0) Message("아이폰에 남은 사진이나 영상이 없습니다", "");
+            var month = Month?.Label;
+            RebuildMonths();
+            _month = Months.FirstOrDefault(m => m.Label == month) ?? Months[0];
+            Raise(nameof(Month));
+            ApplyFilter();
+        }
+        _work.Dispose();
+        _work = null;
+        RaiseBusy();
+        if (result is null) Notice("삭제하는 중 문제가 생겼습니다. 아이폰의 사진첩을 확인해 주세요.", error ?? "");
+        else ShowDeleteResult(result);
+        if (result is null || result.End == DeleteEnd.Disconnected || result.Unknown.Count > 0) await DisconnectAsync(); // 목록을 새로 읽는다.
+        ResumeThumbnails();
+    }
+
+    private void ShowDeleteResult(DeleteResult r)
+    {
+        var text = r.End switch
+        {
+            DeleteEnd.Cancelled => "취소했습니다. ",
+            DeleteEnd.Disconnected => "아이폰 연결이 끊겨 멈췄습니다. ",
+            DeleteEnd.Refused => "아이폰이 삭제를 계속 거부해 멈췄습니다. ",
+            _ => "",
+        } + $"아이폰에서 {r.Deleted.Count:N0}개를 삭제했습니다.";
+        if (r.Failed.Count > 0) text += $" {r.Failed.Count:N0}개는 삭제하지 못했습니다.";
+        if (r.NotSaved.Count > 0) text += $" {r.NotSaved.Count:N0}개는 컴퓨터에 저장본이 없어 지우지 않았습니다.";
+        if (r.Unknown.Count > 0) text += $" {r.Unknown.Count:N0}개는 삭제됐는지 확인하지 못했습니다. 다시 연결하면 목록에서 확인할 수 있습니다.";
+        var lines = new List<string>();
+        if (r.Failed.Count > 0) lines.Add("아이폰의 잠금이 풀려 있는지, 설정에서 iCloud 사진이 꺼져 있는지 확인해 주세요. iCloud 사진이 켜져 있으면 케이블로 지울 수 없습니다.\n");
+        lines.AddRange(r.Failed.Select(f => $"{f.Item.Primary.Name}: {f.Reason}"));
+        lines.AddRange(r.NotSaved.Select(f => $"{f.Primary.Name}: 저장본이 없어 지우지 않음"));
+        lines.AddRange(r.Unknown.Select(f => $"{f.Primary.Name}: 확인하지 못함"));
+        Notice(text, string.Join("\n", lines));
+    }
+
+    private void ResumeThumbnails()
+    {
         foreach (var t in _thumbnailWaiting.ToList()) { _thumbnailWaiting.Remove(t); t.ThumbnailRequested = false; RequestThumbnail(t); }
     }
 
@@ -405,9 +482,9 @@ public sealed class MainViewModel : Notifier
         if (t.IsSaved && t.Item.Kind == ItemKind.Video) t.Seconds = _ledger.Find(phoneId, t.Item.Primary)?.VideoSeconds;
     }
 
-    private void RaiseImporting()
+    private void RaiseBusy()
     {
-        Raise(nameof(IsImporting));
+        Raise(nameof(IsBusy));
         Raise(nameof(IsIdle));
         RaiseCounts();
     }

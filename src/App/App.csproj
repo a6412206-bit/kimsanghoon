@@ -7,7 +7,7 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <RootNamespace>IPhoneManager.App</RootNamespace>
     <AssemblyName>IPhoneManager</AssemblyName>
-    <Version>0.1.1</Version>
+    <Version>0.2.0</Version>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>

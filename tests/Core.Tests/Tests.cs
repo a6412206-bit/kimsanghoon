@@ -249,3 +249,126 @@ public sealed class ImportTests : IDisposable
         Assert.Equal("1:15", Text.Length(75));
     }
 }
+
+public sealed class DeleteTests : IDisposable
+{
+    private const string D = @"\Internal Storage\DCIM\100APPLE\";
+    private static readonly DateTime T = new(2026, 12, 25, 10, 0, 0);
+    private readonly string _dir = Directory.CreateTempSubdirectory().FullName;
+    private readonly SimulatedPhone _phone = new();
+    private readonly ImportLedger _ledger;
+
+    public DeleteTests() => _ledger = new(Path.Combine(_dir, "ledger.jsonl"));
+    public void Dispose() => Directory.Delete(_dir, true);
+
+    private void Add(params string[] names)
+    {
+        foreach (var n in names) _phone.Add(D + n, new byte[10 + n.Length], T);
+    }
+    private List<MediaItem> Items() => [.. MediaGrouper.Group(_phone.ListFiles(null, default)).OrderBy(i => i.Primary.Name)];
+    private void Save(IReadOnlyList<MediaItem> items) =>
+        Assert.Equal(ImportEnd.Completed, new Importer(_ledger, _ => long.MaxValue).Import(_phone, items, new(Path.Combine(_dir, "out"), false), null, default).End);
+    private DeleteResult Run(IReadOnlyList<MediaItem> items, IEnumerable<MediaItem>? allowed = null, CancellationToken ct = default) =>
+        new Deleter(_ledger).Delete(_phone, items, (allowed ?? []).ToHashSet(), null, ct);
+
+    [Fact]
+    public void Deletes_only_the_chosen_saved_items_and_keeps_pc_files()
+    {
+        Add("IMG_1.HEIC", "IMG_1.MOV", "IMG_2.JPG");
+        Save(Items());
+        var r = Run([Items()[0]]);
+        Assert.Equal((DeleteEnd.Completed, 1), (r.End, r.Deleted.Count));
+        Assert.False(_phone.Contains("IMG_1.HEIC") || _phone.Contains("IMG_1.MOV"));
+        Assert.True(_phone.Contains("IMG_2.JPG"));
+        Assert.Equal(3, Directory.GetFiles(Path.Combine(_dir, "out"), "*", SearchOption.AllDirectories).Length);
+    }
+
+    [Fact]
+    public void Unsaved_items_are_never_deleted_without_explicit_permission()
+    {
+        Add("IMG_1.JPG", "IMG_2.JPG");
+        var items = Items();
+        var r = Run(items, allowed: [items[1]]);
+        Assert.Equal((1, 1), (r.NotSaved.Count, r.Deleted.Count));
+        Assert.True(_phone.Contains("IMG_1.JPG"));
+        Assert.False(_phone.Contains("IMG_2.JPG"));
+    }
+
+    [Fact]
+    public void Half_saved_live_photo_counts_as_unsaved()
+    {
+        Add("IMG_1.HEIC", "IMG_1.MOV");
+        var item = Items()[0];
+        Save([new(item.Primary, [item.Primary], ItemKind.Photo)]);
+        Assert.Single(Run([item]).NotSaved);
+        Assert.True(_phone.Contains("IMG_1.HEIC"));
+    }
+
+    [Fact]
+    public void Pc_file_lost_while_deleting_protects_that_item()
+    {
+        Add("IMG_1.JPG", "IMG_2.JPG");
+        var items = Items();
+        Save(items);
+        _phone.Deleting = _ => File.Delete(Path.Combine(_dir, "out", "2026", "2026-12", "IMG_2.JPG"));
+        var r = Run(items);
+        Assert.Equal((1, 1), (r.Deleted.Count, r.NotSaved.Count));
+        Assert.True(_phone.Contains("IMG_2.JPG"));
+    }
+
+    [Fact]
+    public void Pretended_success_is_reported_as_failure()
+    {
+        Add("IMG_1.JPG");
+        Save(Items());
+        _phone.PretendsToDelete.Add("IMG_1.JPG");
+        var r = Run(Items());
+        Assert.Empty(r.Deleted);
+        Assert.Single(r.Failed);
+    }
+
+    [Fact]
+    public void Pair_removed_by_the_phone_itself_is_success()
+    {
+        Add("IMG_1.HEIC", "IMG_1.MOV");
+        Save(Items());
+        _phone.DeletesPairs = true;
+        var r = Run(Items());
+        Assert.Empty(r.Failed);
+        Assert.Single(r.Deleted);
+    }
+
+    [Fact]
+    public void Unplugging_does_not_count_unverified_items_as_deleted()
+    {
+        Add("IMG_1.JPG", "IMG_2.JPG", "IMG_3.JPG");
+        Save(Items());
+        _phone.DisconnectAfterDeletes = 1;
+        var r = Run(Items());
+        Assert.Equal((DeleteEnd.Disconnected, 0, 2), (r.End, r.Deleted.Count, r.Unknown.Count));
+        Assert.True(_phone.Contains("IMG_3.JPG"));
+    }
+
+    [Fact]
+    public void Stops_when_the_phone_keeps_refusing()
+    {
+        var names = Enumerable.Range(1, 9).Select(i => $"IMG_{i}.JPG").ToArray();
+        Add(names);
+        Save(Items());
+        foreach (var n in names) _phone.Undeletable.Add(n);
+        var r = Run(Items());
+        Assert.Equal((DeleteEnd.Refused, 5, 0), (r.End, r.Failed.Count, r.Deleted.Count));
+    }
+
+    [Fact]
+    public void Cancel_stops_and_reports_what_was_deleted()
+    {
+        Add("IMG_1.JPG", "IMG_2.JPG");
+        Save(Items());
+        using var cts = new CancellationTokenSource();
+        _phone.Deleting = _ => cts.Cancel();
+        var r = Run(Items(), ct: cts.Token);
+        Assert.Equal((DeleteEnd.Cancelled, 1), (r.End, r.Deleted.Count));
+        Assert.True(_phone.Contains("IMG_2.JPG"));
+    }
+}

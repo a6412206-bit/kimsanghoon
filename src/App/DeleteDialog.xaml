@@ -1,0 +1,18 @@
+<Window x:Class="IPhoneManager.App.DeleteDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="아이폰에서 삭제" Width="520" SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner" FontFamily="Malgun Gothic, Segoe UI" FontSize="14" Background="White" Foreground="#1D2433">
+  <StackPanel Margin="24">
+    <TextBlock x:Name="Question" FontSize="19" FontWeight="Bold" TextWrapping="Wrap"/>
+    <TextBlock x:Name="SavedLine" Margin="0,16,0,0" Foreground="#1A7F4B"/>
+    <TextBlock x:Name="UnsavedLine" Margin="0,6,0,0" Foreground="#B42318" FontWeight="Bold" TextWrapping="Wrap"/>
+    <TextBlock Margin="0,16,0,0" TextWrapping="Wrap" Text="삭제하면 아이폰에서 되살릴 수 없습니다. 컴퓨터에 저장된 파일은 그대로 남습니다."/>
+    <CheckBox x:Name="Sure" Margin="0,16,0,0" Visibility="Collapsed" Checked="SureChanged" Unchecked="SureChanged"/>
+    <StackPanel Margin="0,24,0,0" Orientation="Horizontal" HorizontalAlignment="Right">
+      <Button x:Name="CancelButton" Content="취소" IsCancel="True" Padding="16,8"/>
+      <Button x:Name="AllButton" Click="DeleteAll" Padding="16,8" Margin="8,0,0,0" Foreground="#B42318"/>
+      <Button x:Name="SavedButton" Click="DeleteSaved" Padding="16,8" Margin="8,0,0,0" Background="#B42318" Foreground="White" FontWeight="Bold"/>
+    </StackPanel>
+  </StackPanel>
+</Window>

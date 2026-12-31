@@ -88,15 +88,17 @@
         </DockPanel>
         <Grid Margin="0,12,0,0" Height="42">
           <DockPanel Visibility="{Binding IsIdle, Converter={StaticResource Show}}">
-            <Button DockPanel.Dock="Right" Content="{Binding ImportText}" Click="Import" IsEnabled="{Binding CanImport}" Background="{StaticResource Accent}" BorderBrush="{StaticResource Accent}" Foreground="White" FontWeight="Bold" Padding="24,0"/>
+            <Button DockPanel.Dock="Right" Content="{Binding ImportText}" Click="Import" IsEnabled="{Binding CanWork}" Background="{StaticResource Accent}" BorderBrush="{StaticResource Accent}" Foreground="White" FontWeight="Bold" Padding="24,0"/>
+            <!-- 가져오기를 누르려다 잘못 누르지 않도록 반대쪽 끝에 둔다. -->
+            <Button DockPanel.Dock="Left" Content="아이폰에서 삭제" Click="Delete" IsEnabled="{Binding CanWork}" Foreground="#B42318" BorderBrush="#E3A9A3" Margin="0,0,16,0"/>
             <CheckBox DockPanel.Dock="Right" Content="JPG 사본도 만들기" IsChecked="{Binding AlsoJpeg}" VerticalAlignment="Center" VerticalContentAlignment="Center" Margin="0,0,20,0" ToolTip="아이폰 사진(HEIC)이 열리지 않는 곳에서 쓸 JPG를 함께 만듭니다. 원본은 그대로 저장됩니다."/>
             <TextBlock Text="{Binding SelectedText}" VerticalAlignment="Center"/>
           </DockPanel>
-          <DockPanel Visibility="{Binding IsImporting, Converter={StaticResource Show}}">
-            <Button DockPanel.Dock="Right" Content="취소" Click="CancelImport" Margin="16,0,0,0"/>
+          <DockPanel Visibility="{Binding IsBusy, Converter={StaticResource Show}}">
+            <Button DockPanel.Dock="Right" Content="취소" Click="CancelWork" Margin="16,0,0,0"/>
             <StackPanel VerticalAlignment="Center">
               <TextBlock Text="{Binding ProgressText}" TextTrimming="CharacterEllipsis" FontSize="13"/>
-              <ProgressBar Value="{Binding Percent, Mode=OneWay}" Height="8" Margin="0,6,0,0" Foreground="{StaticResource Accent}" AutomationProperties.Name="가져오기 진행률"/>
+              <ProgressBar Value="{Binding Percent, Mode=OneWay}" Height="8" Margin="0,6,0,0" Foreground="{StaticResource Accent}" AutomationProperties.Name="진행률"/>
             </StackPanel>
           </DockPanel>
         </Grid>

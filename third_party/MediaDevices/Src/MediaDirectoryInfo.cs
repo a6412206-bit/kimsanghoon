@@ -112,4 +112,11 @@ public partial class MediaDirectoryInfo : MediaFileSystemInfo
         NotConnectedException.ThrowIfNotConnected(this.mediaDevice);
         return mainWorker.InvokeEnumerable(() => ProtocolHandler.EnumerateFileSystemInfos(this.mediaDevice, this.item, searchPattern, searchOption));
     }
+
+    /// <summary>[수정] 폴더 안의 ID 목록. 읽는 중 오류가 나면 예외를 던진다.</summary>
+    public List<string> GetChildIdsStrict()
+    {
+        NotConnectedException.ThrowIfNotConnected(this.mediaDevice);
+        return mainWorker.Invoke(() => item.GetChildIdsStrict());
+    }
 }
